@@ -1,31 +1,20 @@
-import { example, parseSTL, prepare } from './model.js'
-import { analyze, probe } from './analysis.js'
-import { refine } from './refine.js'
+import { parseSTL, prepare } from './model.js'
+import { estimateMold } from './partition.js'
+import { seamSegments } from './seams.js'
 
-let model
-self.onmessage = ({ data: { action, buffer, options, id, face, point } }) => {
+self.onmessage = ({ data: buffer }) => {
   try {
-    if (action === 'probe') {
-      self.postMessage({ action, id, detail: probe(model, options, face, point) })
-      return
+    const model = prepare(parseSTL(buffer))
+    const plan = estimateMold(model)
+    const lines = seamSegments(model, plan)
+    const { p, stats } = model
+    const report = { pieces: plan.pieces, reason: plan.reason, approximate: plan.approximate }
+    if (plan.pieces > 1 && !lines.length) {
+      report.pieces = null
+      report.reason = 'unclear'
     }
-    if (action === 'compare') {
-      self.postMessage({ action, id, options, summary: analyze(model, options, true) })
-      return
-    }
-    const load = action === 'load'
-    const candidate = load ? refine(prepare(buffer ? parseSTL(buffer) : example())) : model
-    const report = analyze(candidate, options)
-    const response = { id, report }
-    const transfer = [report.flags.buffer]
-    if (load) {
-      response.p = candidate.p.slice()
-      response.stats = candidate.stats
-      transfer.push(response.p.buffer)
-    }
-    model = candidate
-    self.postMessage(response, transfer)
+    self.postMessage({ stats, report, p, lines }, [p.buffer, lines.buffer])
   } catch (error) {
-    self.postMessage({ action, id, error: error.message })
+    self.postMessage({ error: error.message })
   }
 }

@@ -1,7 +1,7 @@
 import { Matrix4, Matrix3 } from 'three'
 
 // Orthographic fallback for devices where WebGL 2 is disabled. Reuse the same
-// camera, picking, vertex colors and section plane. A depth buffer keeps the
+// camera, surface positions and seam geometry. A depth buffer keeps the
 // rear surfaces of concave parts from covering nearer triangles.
 export function softwareRenderer(canvas) {
   const context = canvas.getContext('2d')
@@ -9,12 +9,7 @@ export function softwareRenderer(canvas) {
     view = new Matrix4(),
     normal = new Matrix3()
   let pixels, depth
-  const colors = [
-    [232, 221, 202],
-    [255, 186, 74],
-    [252, 98, 72],
-    [172, 184, 179],
-  ]
+  const rgb = [232, 221, 202]
   function setSize(w, h) {
     // Keep work and memory bounded on high DPI and large displays.
     const scale = Math.min(1.25, Math.sqrt(1050000 / (w * h)))
@@ -26,7 +21,7 @@ export function softwareRenderer(canvas) {
     depth = new Float32Array(canvas.width * canvas.height)
   }
   function render(scene, camera) {
-    const mesh = scene.children.at(-1)
+    const [, mesh, lines] = scene.children
     const { width, height } = canvas
     if (!pixels || !mesh) return
     scene.updateMatrixWorld()
@@ -34,20 +29,16 @@ export function softwareRenderer(canvas) {
     view.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld)
     const m = transform.multiplyMatrices(camera.projectionMatrix, view).elements
     const nm = normal.setFromMatrix4(camera.matrixWorldInverse).elements
-    const { position, flag, normal: n } = mesh.geometry.attributes
+    const { position, normal: n } = mesh.geometry.attributes
     const p = position.array,
-      ns = n.array,
-      flags = flag.array
-    const { heat, cut } = mesh.material.uniforms,
-      plane = cut.value
+      ns = n.array
     const buffer = pixels.data
     buffer.fill(0)
     depth.fill(Infinity)
     const x = [0, 0, 0],
       y = [0, 0, 0],
       z = [0, 0, 0],
-      s = [0, 0, 0],
-      d = [0, 0, 0]
+      s = [0, 0, 0]
     for (let i = 0; i < p.length; i += 9) {
       for (let j = 0; j < 3; j++) {
         const k = i + 3 * j,
@@ -57,9 +48,7 @@ export function softwareRenderer(canvas) {
         x[j] = ((m[0] * u + m[4] * v + m[8] * w + m[12] + 1) * width) / 2
         y[j] = ((1 - m[1] * u - m[5] * v - m[9] * w - m[13]) * height) / 2
         z[j] = m[2] * u + m[6] * v + m[10] * w + m[14]
-        d[j] = plane.x * u + plane.y * v + plane.z * w + plane.w
       }
-      if (d[0] < 0 && d[1] < 0 && d[2] < 0) continue
       const minX = Math.max(0, Math.floor(Math.min(x[0], x[1], x[2])))
       const maxX = Math.min(width - 1, Math.ceil(Math.max(x[0], x[1], x[2])))
       const minY = Math.max(0, Math.floor(Math.min(y[0], y[1], y[2])))
@@ -84,7 +73,6 @@ export function softwareRenderer(canvas) {
           (0.81 - 0.15 * nx + 0.23 * ny + 0.14 * nz + 0.1 * (1 - Math.abs(nz)) ** 3) *
           (front === 1 ? 1 : 0.74)
       }
-      const rgb = colors[heat.value ? flags[i / 3] : 0]
       const inv = 1 / det
       for (let py = minY; py <= maxY; py++) {
         const dy = py + 0.5 - y[0]
@@ -94,7 +82,7 @@ export function softwareRenderer(canvas) {
           if (b < 0 || b > 1) continue
           const c = (ux * dy - uy * dx) * inv,
             a = 1 - b - c
-          if (a < 0 || c < 0 || a * d[0] + b * d[1] + c * d[2] < 0) continue
+          if (a < 0 || c < 0) continue
           const offset = py * width + px
           const dist = a * z[0] + b * z[1] + c * z[2]
           if (dist >= depth[offset]) continue
@@ -105,6 +93,43 @@ export function softwareRenderer(canvas) {
           buffer[k + 1] = intensity * rgb[1]
           buffer[k + 2] = intensity * rgb[2]
           buffer[k + 3] = 255
+        }
+      }
+    }
+    if (lines?.visible) {
+      const points = lines.geometry.attributes.instanceStart.data.array
+      const radius = (1.5 * width) / canvas.clientWidth
+      const tolerance = (3 * camera.right) / (width * camera.zoom * (camera.far - camera.near))
+      for (let i = 0; i < points.length; i += 6) {
+        for (let j = 0; j < 2; j++) {
+          const k = i + 3 * j,
+            u = points[k],
+            v = points[k + 1],
+            w = points[k + 2]
+          x[j] = ((m[0] * u + m[4] * v + m[8] * w + m[12] + 1) * width) / 2
+          y[j] = ((1 - m[1] * u - m[5] * v - m[9] * w - m[13]) * height) / 2
+          z[j] = m[2] * u + m[6] * v + m[10] * w + m[14]
+        }
+        const dx = x[1] - x[0],
+          dy = y[1] - y[0]
+        const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) * 1.5))
+        for (let j = 0; j <= steps; j++) {
+          const t = j / steps,
+            sx = x[0] + dx * t,
+            sy = y[0] + dy * t,
+            sz = z[0] + (z[1] - z[0]) * t
+          if (sx < 0 || sx >= width || sy < 0 || sy >= height) continue
+          if (sz > depth[Math.floor(sy) * width + Math.floor(sx)] + tolerance) continue
+          for (let py = Math.max(0, Math.floor(sy - radius)); py < Math.min(height, sy + radius); py++) {
+            for (let px = Math.max(0, Math.floor(sx - radius)); px < Math.min(width, sx + radius); px++) {
+              if ((px + 0.5 - sx) ** 2 + (py + 0.5 - sy) ** 2 > radius ** 2) continue
+              const k = 4 * (py * width + px)
+              buffer[k] = 7
+              buffer[k + 1] = 108
+              buffer[k + 2] = 101
+              buffer[k + 3] = 255
+            }
+          }
         }
       }
     }

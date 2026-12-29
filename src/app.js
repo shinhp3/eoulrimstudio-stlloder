@@ -8,224 +8,69 @@ const $ = (id) => document.getElementById(id)
 const put = (id, txt) => ($(id).textContent = txt)
 const fmt = (n, digits = 1) => n.toLocaleString('ko-KR', { maximumFractionDigits: digits })
 const won = (n) => fmt(n) + '원'
-const pct = (n) => (n > 0 && n < 0.001 ? '<0.1%' : fmt(n * 100) + '%')
 const duration = (m) => (m >= 60 ? Math.floor(m / 60) + '시간 ' : '') + (m % 60) + '분'
 const setPressed = (button, value) => button.setAttribute('aria-pressed', String(value))
-let options = { axis: 2, sign: 1, split: false, draft: 2, omitBase: true }
-let params = { ...defaults }
-let name = '골 화병.stl',
-  stats,
-  report,
-  worker,
+
+const params = { ...defaults }
+let name = '',
+  stats = null,
+  report = null,
+  scene = null,
+  worker = null,
   busy = false,
-  toastTimer
+  toastTimer,
+  requestId = 0
 const url = URL.createObjectURL(new Blob([WORKER_CODE], { type: 'text/javascript' }))
-const scene = viewer($('canvas'), $('axes'), pick, clearPick)
-let probeId = 0,
-  cutAxis = 1,
-  cutSign = 1
-function clearPick() {
-  probeId++
-  $('pin').hidden = $('inspect').hidden = true
-}
-function pick(face, point) {
-  if (busy || !worker) return
-  worker.postMessage({ action: 'probe', face, point, options, id: ++probeId })
-}
-function showProbe({ kind, angle, height, distance }) {
-  const mm = (value) => fmt((value * params.scale) / 100, 2) + ' mm'
-  const messages = {
-    base: ['검사 제외 · 접촉면', '일체형의 바닥 접촉면으로 설정된 곳입니다.'],
-    clear: ['간섭 미검출', '이 지점에서는 분리 방향으로 걸리는 면을 찾지 못했습니다.'],
-    reverse: [
-      '언더컷 의심 · 역경사',
-      '석고를 ' + dirLabel() + '로 빼면 이 면에 걸립니다. 분리 방향을 바꾸거나 분할을 검토하세요.',
-    ],
-    blocked: [
-      '언더컷 의심 · 가려짐',
-      '분리 경로 ' + mm(distance || 0) + ' 앞에서 다른 면과 만납니다. 분할 위치를 확인하세요.',
-    ],
-    shallow: ['경사 부족', '분리 방향에 가까이 평행합니다. 마찰을 줄일 수 있게 경사를 늘려 보세요.'],
-  }
-  const color =
-    kind === 'shallow' ? '#9d6100' : kind === 'blocked' || kind === 'reverse' ? '#b93823' : 'var(--green)'
-  $('pin').style.background = $('kind').style.color = color
-  put('kind', messages[kind][0])
-  put(
-    'pointInfo',
-    '높이 ' + mm(Math.max(0, height)) + (angle == null ? '' : ' · 경사 ' + fmt(angle, 2) + '°'),
-  )
-  put('pointReason', messages[kind][1])
-  $('pin').hidden = $('inspect').hidden = false
-}
-$('dismiss').onclick = clearPick
-function updateCut() {
-  if (!stats) return
-  const fraction = Number($('cutRange').value) / 100
-  const extent = stats.dims[cutAxis]
-  scene.cut($('section').hidden ? null : cutAxis, cutSign, (fraction - 0.5) * extent)
-  put('cutPosition', 'XYZ'[cutAxis] + ' ' + fmt((fraction * extent * params.scale) / 100) + ' mm')
-  ;[...$('cutAxis').children].forEach((b, i) => setPressed(b, i === cutAxis))
-}
-function section(active) {
-  $('section').hidden = !active
-  setPressed($('slice'), active)
-  if (active) {
-    cutAxis = 1
-    cutSign = 1
-    $('cutRange').value = 50
-  }
-  updateCut()
-}
-$('slice').onclick = () => section($('section').hidden)
-$('endSlice').onclick = () => section(false)
-$('flip').onclick = () => {
-  cutSign *= -1
-  updateCut()
-}
-$('cutRange').oninput = updateCut
-;[...$('cutAxis').children].forEach(
-  (b, i) =>
-    (b.onclick = () => {
-      cutAxis = i
-      updateCut()
-    }),
-)
+const notice = '피스 수와 분할선은 예상입니다. 주입구 위치와 제작 방식에 따라 달라질 수 있습니다.'
 
 function notify(message) {
   put('toast', message)
   $('toast').hidden = false
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => ($('toast').hidden = true), 5500)
+  toastTimer = setTimeout(() => ($('toast').hidden = true), 6000)
 }
 function lock(active) {
   busy = active
-  if (active) clearPick()
   $('busy').hidden = !active
-  $('compare').disabled = active || !stats
-  $('saveImage').disabled = active || !report
-  for (const button of document.querySelectorAll(
-    '#directions button,#split button,#save,#upload,#reload,#locate,.gear,#regions button',
-  ))
-    button.disabled = active
-  if (!active) {
-    $('locate').disabled = !report?.groupCount
-    $('save').disabled = !report
-  }
+  $('workspace').setAttribute('aria-busy', String(active))
+  for (const el of document.querySelectorAll('#upload,#choose,#clear,#exports button,#price button'))
+    el.disabled = active
 }
-function mode(heat) {
-  setPressed($('plain'), !heat)
-  setPressed($('heat'), heat)
-  scene.mode(heat)
+function workspace(ready) {
+  $('welcome').hidden = ready
+  for (const id of ['viewport', 'results', 'clear', 'controlsHint']) $(id).hidden = !ready
+  document.body.classList.toggle('loaded', ready)
 }
-function dirLabel(axis = options.axis, sign = options.sign, split = options.split) {
-  return (split ? '±' : sign === 1 ? '+' : '−') + 'XYZ'[axis]
+function mode(show) {
+  const hasLines = report?.pieces > 1
+  $('modes').hidden = !hasLines
+  $('legend').hidden = !hasLines
+  setPressed($('plain'), !show)
+  setPressed($('seams'), show)
+  put('lineStatus', show ? '표시 중' : '숨김')
+  scene.mode(hasLines && show)
 }
-let comparisonId = 0
-$('compare').onclick = () => {
-  const id = ++comparisonId
-  const current = worker,
-    dialog = $('comparison')
-  const entries = []
-  $('rows').replaceChildren()
-  for (const split of [false, true])
-    for (const axis of [0, 1, 2])
-      for (const sign of split ? [1] : [1, -1]) {
-        const next = { ...options, split, axis, sign }
-        const row = document.createElement('button')
-        row.className = 'compareRow'
-        const label = dirLabel(axis, sign, split)
-        setPressed(row, label === dirLabel())
-        for (const txt of [split ? '2분할' : '일체형', label, '…', '…']) {
-          const cell = document.createElement('span')
-          cell.textContent = txt
-          row.append(cell)
-        }
-        row.disabled = true
-        row.onclick = () => {
-          dialog.close()
-          scene.fit()
-          analyze(next)
-        }
-        entries.push({ next, row, label })
-        $('rows').append(row)
-      }
-  let index = 0
-  function request() {
-    put('compareStatus', '면적 계산 중 · ' + index + ' / 9')
-    current.postMessage({ id, action: 'compare', options: entries[index].next })
-  }
-  function receive({ data }) {
-    if (data.action !== 'compare' || data.id !== id || !dialog.open) return
-    if (data.error) {
-      put('compareStatus', '비교할 수 없습니다. ' + data.error)
-      return
-    }
-    const { row } = entries[index]
-    const { risk, shallow, inspected } = data.summary
-    entries[index].risk = inspected ? risk : Infinity
-    row.children[2].textContent = inspected ? pct(risk) : '—'
-    row.children[3].textContent = inspected ? pct(shallow) : '—'
-    row.disabled = false
-    if (++index < entries.length) return request()
-    const best = Math.min(...entries.map((e) => e.risk))
-    const lowest = entries.filter((e) => Number.isFinite(e.risk) && Math.abs(e.risk - best) < 1e-6)
-    for (const entry of lowest) entry.row.classList.add('lowest')
-    put(
-      'compareStatus',
-      lowest.length
-        ? '의심 면적 비율이 가장 낮은 방향은 ' + lowest.map((e) => e.label).join(', ') + '입니다.'
-        : '검사할 표면이 없습니다.',
-    )
-  }
-  dialog.addEventListener('close', () => current.removeEventListener('message', receive), { once: true })
-  current.addEventListener('message', receive)
-  dialog.showModal()
-  request()
-}
-function directions() {
-  ;[...$('split').children].forEach((b, i) => setPressed(b, Boolean(i) === options.split))
-  $('directions').replaceChildren()
-  for (const axis of [0, 1, 2])
-    for (const sign of options.split ? [1] : [1, -1]) {
-      const b = document.createElement('button')
-      b.textContent = dirLabel(axis, sign)
-      setPressed(b, axis === options.axis && (sign === options.sign || options.split))
-      b.onclick = () => analyze({ ...options, axis, sign })
-      $('directions').append(b)
-    }
-}
-function unfold(active) {
-  $('locate').setAttribute('aria-expanded', String(active))
-  $('regions').hidden = !active
-}
-function showRegions() {
-  const list = $('regions')
-  const note = document.createElement('p')
-  note.textContent = '바닥에서 잰 높이 · 의심 면적이 큰 순서' + (report.groupCount > 12 ? ' (상위 12곳)' : '')
-  list.replaceChildren(note)
-  report.regions.forEach(({ low, high, focus, area }, i) => {
-    const b = document.createElement('button')
-    const a = document.createElement('span')
-    const c = document.createElement('span')
-    a.textContent =
-      String(i + 1).padStart(2, '0') +
-      '　' +
-      fmt((low * params.scale) / 100) +
-      ' – ' +
-      fmt((high * params.scale) / 100) +
-      ' mm'
-    c.textContent = pct(area / report.inspected)
-    b.append(a, c)
-    b.onclick = () => {
-      mode(true)
-      section(false)
-      scene.focus(focus)
-      for (const row of list.querySelectorAll('button')) setPressed(row, row === b)
-      if (innerWidth <= 900) $('viewport').scrollIntoView({ block: 'center', behavior: 'smooth' })
-    }
-    list.append(b)
-  })
+function showPlan() {
+  const pieces = report.pieces
+  put('pieces', pieces ? '예상 ' + pieces + '피스' : '예상 보류')
+  $('pieces').classList.toggle('unknown', !pieces)
+  let note = notice
+  if (pieces === 1)
+    note = '한 피스로 예상해 분할선이 없습니다. 실제 제작 방식에 따라 추가 피스가 필요할 수 있습니다.'
+  if (report.approximate)
+    note = '복잡한 형상이라 추가 피스가 필요할 수 있습니다. 표시된 수와 분할선은 참고용 예상입니다.'
+  if (!pieces)
+    note =
+      report.reason === 'open'
+        ? '닫힌 입체 파일을 올리면 예상 피스 수와 분할선을 확인할 수 있습니다.'
+        : report.reason === 'separate'
+          ? '분리된 표면이 여러 개입니다. 원형 한 개로 연결된 파일을 올려 주세요.'
+          : '이 형상은 분할선을 예상하기 어렵습니다. 제작 전에 별도로 검토하세요.'
+  put('moldNote', note)
+  const invalid = stats.badEdges || !stats.volume
+  $('warning').hidden = !invalid
+  put('warning', invalid ? '열린 면 또는 연결 오류가 있어 출력 견적을 보류했습니다.' : '')
+  mode(pieces > 1)
 }
 function printQuote() {
   if (!stats) return
@@ -257,89 +102,98 @@ function printQuote() {
         : ''
   put('sizeAlert', warning)
   $('sizeAlert').hidden = !warning
-  showRegions()
 }
-function display() {
-  directions()
+
+function display(fileName, data) {
+  workspace(true)
+  scene ??= viewer($('canvas'), $('axes'))
+  scene.setModel(data.p, data.stats, data.lines)
+  name = fileName
+  stats = data.stats
+  report = data.report
+  params.scale = 100
   put('name', name)
   $('name').title = name
   $('repair').hidden = !stats.joined
   put('repair', stats.joined ? '분석용 복사본에서 이음새 정점 ' + fmt(stats.joined) + '개 연결' : '')
-  put('risk', pct(report.risk))
-  put('shallow', pct(report.shallow))
-  put('angle', options.draft ? ' ' + options.draft + '° 미만' : '표시 끔')
-  $('riskBar').style.width = report.risk * 100 + '%'
-  $('draftBar').style.width = report.shallow * 100 + '%'
-  const warning = stats.badEdges || !stats.volume
-  $('warning').hidden = !warning
-  put(
-    'warning',
-    warning ? '열린 면 또는 연결 오류가 있어 분석이 부정확할 수 있습니다. 견적은 계산하지 않습니다.' : '',
-  )
-  put('number', report.groupCount ? '의심 구간 ' + fmt(report.groupCount) + '곳 보기' : '의심 구간 미검출')
-  unfold(false)
+  showPlan()
   printQuote()
 }
-function run(action, buffer, next, fileName) {
-  const load = action === 'load'
-  const current = load ? new Worker(url) : worker
-  const fail = (message) => {
-    if (load) current.terminate()
-    lock(false)
-    notify(message)
-  }
-  current.onmessage = ({ data }) => {
-    if (data.action === 'compare') return
-    if (data.action === 'probe') {
-      if (data.id === probeId && data.detail) showProbe(data.detail)
-      return
-    }
-    if (data.error) return fail(data.error)
-    if (load) {
-      worker?.terminate()
-      worker = current
-      name = fileName || '골 화병.stl'
-      stats = data.stats
-      section(false)
-      $('demo').hidden = Boolean(fileName)
-      scene.setModel(data.p, stats, !fileName)
-      params.scale = 100
-    }
-    options = next
-    report = data.report
-    scene.paint(report.flags)
-    mode(true)
-    display()
-    lock(false)
-  }
-  current.onerror = () => fail('분석을 완료할 수 없어요. 메쉬를 단순화한 뒤 다시 시도해 주세요.')
-  current.postMessage({ action, buffer, options: next }, buffer ? [buffer] : [])
+function stop() {
+  requestId++
+  worker?.terminate()
+  worker = null
+  lock(false)
+}
+function clear() {
+  stop()
+  scene?.clear()
+  $('viewport').classList.remove('big')
+  name = ''
+  report = stats = null
+  $('file').value = ''
+  $('toast').hidden = true
+  for (const id of [
+    'name',
+    'dims',
+    'repair',
+    'pieces',
+    'moldNote',
+    'warning',
+    'total',
+    'time',
+    'grams',
+    'layers',
+    'length',
+    'breakdown',
+    'sizeAlert',
+    'preset',
+  ])
+    put(id, '')
+  $('name').title = ''
+  workspace(false)
+  $('choose').focus()
 }
 async function load(file) {
-  if (busy) return
-  if (file && !/\.stl$/i.test(file.name)) return notify('STL 파일을 선택해 주세요.')
-  if (file?.size > MAX_BYTES) return notify('64 MB 이하의 STL 파일을 선택해 주세요.')
+  if (!file || busy) return
+  if (!/\.stl$/i.test(file.name)) return notify('STL 파일을 선택해 주세요.')
+  if (file.size > MAX_BYTES) return notify('64 MB 이하의 STL 파일을 선택해 주세요.')
+  $('toast').hidden = true
+  const id = ++requestId
   lock(true)
+  const fail = (message) => {
+    if (requestId !== id) return
+    stop()
+    if (!stats) workspace(false)
+    notify(message + (stats ? ' 이전 원형을 유지합니다.' : ''))
+  }
   try {
-    run('load', file ? await file.arrayBuffer() : null, options, file?.name)
+    const buffer = await file.arrayBuffer()
+    if (id !== requestId) return
+    worker = new Worker(url)
+    worker.onmessage = ({ data }) => {
+      if (id !== requestId) return
+      if (data.error) return fail(data.error)
+      try {
+        display(file.name, data)
+        stop()
+      } catch (err) {
+        console.error(err)
+        fail('미리보기를 만들 수 없습니다. 브라우저 설정을 확인해 주세요.')
+      }
+    }
+    worker.onerror = () => fail('분석을 완료할 수 없습니다. 메쉬를 단순화한 뒤 다시 시도해 주세요.')
+    worker.postMessage(buffer, [buffer])
   } catch {
-    lock(false)
-    notify('파일을 열 수 없어요. 파일과 브라우저 설정을 확인하세요.')
+    fail('파일을 열 수 없습니다. 파일과 브라우저 설정을 확인해 주세요.')
   }
 }
-function analyze(next) {
-  if (!worker || busy) return
-  lock(true)
-  run('analyze', null, next)
-}
-$('upload').onclick = () => $('file').click()
+$('upload').onclick = $('choose').onclick = () => $('file').click()
+$('clear').onclick = clear
+$('cancel').onclick = stop
 $('file').onchange = (e) => {
-  if (e.target.files[0]) load(e.target.files[0])
+  load(e.target.files[0])
   e.target.value = ''
-}
-$('reload').onclick = () => {
-  $('help').close()
-  load()
 }
 window.addEventListener('dragover', (e) => {
   e.preventDefault()
@@ -354,50 +208,34 @@ window.addEventListener('drop', (e) => {
   if (e.dataTransfer.files.length !== 1) return notify('STL 파일을 한 개씩 놓아주세요.')
   load(e.dataTransfer.files[0])
 })
+
 $('plain').onclick = () => mode(false)
-$('heat').onclick = () => mode(true)
-$('fit').onclick = () => {
-  section(false)
-  scene.fit()
-}
+$('seams').onclick = () => mode(true)
+$('fit').onclick = () => scene.fit()
 $('plus').onclick = () => scene.zoom(1.25)
 $('minus').onclick = () => scene.zoom(0.8)
 $('expand').onclick = () => $('viewport').classList.toggle('big')
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') $('viewport').classList.remove('big')
 })
-$('locate').onclick = () => unfold($('regions').hidden)
-;[...$('split').children].forEach(
-  (b, i) => (b.onclick = () => analyze({ ...options, split: !!i, sign: i ? 1 : options.sign })),
-)
-
 function fillForm(values) {
   for (const [key, value] of Object.entries(values)) $('printForm').elements[key].value = value
 }
 for (const b of document.querySelectorAll('[data-dialog]'))
   b.onclick = () => {
     fillForm(params)
-    $('moldForm').elements.draft.value = options.draft
-    $('moldForm').elements.omitBase.checked = options.omitBase
     $(b.dataset.dialog).showModal()
   }
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => b.closest('dialog').close()
-$('moldForm').onsubmit = (e) => {
-  e.preventDefault()
-  const form = e.target.elements
-  $('moldSettings').close()
-  analyze({ ...options, draft: Number(form.draft.value), omitBase: form.omitBase.checked })
-}
 $('reset').onclick = () => fillForm(defaults)
 $('printForm').onsubmit = (e) => {
   e.preventDefault()
   for (const [key, value] of new FormData(e.target)) params[key] = Number(value)
   $('printSettings').close()
-  updateCut()
   printQuote()
 }
-$('saveImage').onclick = () =>
-  saveImage({ snapshot: scene.snapshot, name, direction: dirLabel(), options, params, report, fmt, pct, won })
+
+$('saveImage').onclick = () => saveImage({ snapshot: scene.snapshot, name, params, report, won })
 $('save').onclick = () => {
   const result = estimate(stats, params)
   const lines = [
@@ -408,31 +246,9 @@ $('save').onclick = () => {
     '삼각형 ' + fmt(stats.count) + '개',
     $('repair').textContent,
     $('warning').textContent,
-    '석고몰드 분석',
-    (options.split ? '2분할' : '일체형') +
-      ' ' +
-      dirLabel() +
-      (!options.split && options.omitBase ? ' (바닥 접촉면 제외)' : ''),
-    '언더컷 의심 ' +
-      pct(report.risk) +
-      ' · 경사 부족 ' +
-      pct(report.shallow) +
-      ' (기준 ' +
-      options.draft +
-      '°)',
-    '의심 구간 ' + report.groupCount + '곳 · 바닥에서 잰 높이, 검사 면적 대비 비율 (상위 12곳)',
-    ...report.regions.map(
-      ({ low, high, area }, i) =>
-        i +
-        1 +
-        '. ' +
-        fmt((low * params.scale) / 100) +
-        ' ~ ' +
-        fmt((high * params.scale) / 100) +
-        ' mm · ' +
-        pct(area / report.inspected),
-    ),
-    '표면 표본 검사로 실제 분할선, 마찰, 수축을 검토해야 합니다.',
+    '석고몰드 예상 피스 수  ' + $('pieces').textContent,
+    report.pieces > 1 ? '예상 분할선 위치는 3D 화면에서 확인하세요.' : '',
+    $('moldNote').textContent,
     '',
     '예상 출력 견적',
     $('preset').textContent +
@@ -450,12 +266,11 @@ $('save').onclick = () => {
     $('breakdown').textContent,
     '합계 ' + $('total').textContent,
     $('sizeAlert').textContent,
-    '출력 전용 추정치입니다. 실제 슬라이싱, 후처리, 석고몰드 제작비 및 배송비는 포함하지 않습니다.',
+    '원형 출력비 추정치입니다. 지지대, 후가공, 석고몰드 제작비 및 배송비는 포함하지 않습니다.',
   ]
   download(
     name.replace(/\.stl$/i, '') + '-원형분석.txt',
-    new Blob(['\ufeff', lines.join('\r\n')], { type: 'text/plain;charset=utf-8' }),
+    new Blob(['\ufeff', lines.filter(Boolean).join('\r\n')], { type: 'text/plain;charset=utf-8' }),
   )
 }
-directions()
-load()
+workspace(false)

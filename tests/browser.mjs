@@ -1,12 +1,12 @@
 import { chromium } from 'playwright-core'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import { BoxGeometry } from 'three'
+import { BoxGeometry, CylinderGeometry } from 'three'
 
-function cube() {
-  const vertices = new BoxGeometry(20, 20, 20).toNonIndexed().attributes.position.array
-  const buffer = Buffer.alloc(84 + 12 * 50)
-  buffer.writeUInt32LE(12, 80)
+function binary(geometry = new BoxGeometry(20, 20, 20)) {
+  const vertices = geometry.toNonIndexed().attributes.position.array
+  const buffer = Buffer.alloc(84 + (vertices.length / 9) * 50)
+  buffer.writeUInt32LE(vertices.length / 9, 80)
   for (let i = 0; i < vertices.length; i++)
     buffer.writeFloatLE(vertices[i], 96 + 50 * Math.floor(i / 9) + 4 * (i % 9))
   return buffer
@@ -48,43 +48,66 @@ for (const cpu of [false, true]) {
     await page.goto(url)
     await done()
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
-    assert.equal(await read('#number'), '의심 구간 2곳 보기')
-    await click('#canvas canvas')
-    await at('#inspect').waitFor()
-    await click('#dismiss')
-    await click('#slice')
-    await click('#cutAxis button:last-child')
-    await at('#cutRange').press('ArrowRight')
-    assert.match(await read('#cutPosition'), /Z 60/)
-    await click('#fit')
-    await click('#locate')
-    await click('#regions button')
-    await at('#inspect').waitFor()
-    await click('#fit')
+    const blank = async () => {
+      assert.ok(await at('#welcome').isVisible())
+      assert.ok(await at('#results').isHidden())
+      assert.ok(await at('#viewport').isHidden())
+      assert.equal(await at('#name').textContent(), '')
+      assert.equal(await at('#pieces').textContent(), '')
+      assert.equal(await at('#total').textContent(), '')
+    }
+    await blank()
+    assert.equal(await page.locator('#canvas canvas').count(), 0)
+    await upload(Buffer.from('bad'), 'bad.stl')
+    await blank()
+    const fileChooser = page.waitForEvent('filechooser')
+    await click('#choose')
+    await (
+      await fileChooser
+    ).setFiles({ name: '큐브.stl', buffer: binary(), mimeType: 'application/octet-stream' })
+    await done()
+    assert.equal(await read('#pieces'), '예상 2피스')
+    assert.ok(await at('#welcome').isHidden())
+    assert.equal(await read('#name'), '큐브.stl')
+    assert.equal(await read('#dims'), '20 × 20 × 20 mm')
+    assert.equal(await read('#lineStatus'), '표시 중')
+    const quote = await read('#total')
     await click('#plain')
-    await click('#heat')
+    assert.equal(await read('#lineStatus'), '숨김')
+    const plain = await download('#saveImage')
+    await click('#seams')
     const png = await download('#saveImage')
     assert.equal(png.subarray(1, 4).toString(), 'PNG')
     assert.ok(png.length > 20000)
-    const quote = await read('#total')
-    await click('#compare')
-    await at('#rows button:last-child:enabled').waitFor()
-    assert.equal(await page.locator('#rows button').count(), 9)
-    const best = await read('#rows button.lowest span:nth-child(3)')
-    await click('#rows button.lowest')
-    await done()
-    assert.equal(await read('#risk'), best)
+    // Inspect the model area of the downloaded report, away from its legend.
+    const seamPixels = (buf) =>
+      page.evaluate(async (base64) => {
+        const data = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+        const frame = await createImageBitmap(new Blob([data], { type: 'image/png' }))
+        const canvas = document.createElement('canvas')
+        canvas.width = frame.width
+        canvas.height = frame.height
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(frame, 0, 0)
+        const pixels = ctx.getImageData(230, 300, 620, 400).data
+        let green = 0
+        for (let i = 0; i < pixels.length; i += 4)
+          if (pixels[i] < 85 && pixels[i + 1] > 80 && pixels[i + 1] > pixels[i] + 50 && pixels[i + 2] > 70)
+            green++
+        return green
+      }, buf.toString('base64'))
+    assert.equal(await seamPixels(plain), 0)
+    assert.ok((await seamPixels(png)) > 50)
+    await click('#fit')
     assert.equal(await read('#total'), quote)
     await click('#price .gear')
     await at('[name=hourly]').fill('3000')
     await click('#printForm .primary')
     assert.notEqual(await read('#total'), quote)
-    await upload(cube(), '큐브.stl')
-    assert.equal(await read('#name'), '큐브.stl')
-    assert.equal(await read('#risk'), '0%')
-    assert.equal(await read('#dims'), '20 × 20 × 20 mm')
     const txt = (await download('#save')).toString()
     assert.match(txt, /큐브.stl/)
+    assert.match(txt, /예상 2피스/)
+    assert.match(txt, /예상 분할선/)
     assert.match(txt, /3,000원\/시간/)
     await upload(Buffer.from('bad'), 'bad.stl')
     assert.equal(await read('#name'), '큐브.stl')
@@ -95,6 +118,22 @@ for (const cpu of [false, true]) {
       '열림.stl',
     )
     assert.equal(await read('#total'), '견적 보류')
+    assert.equal(await read('#pieces'), '예상 보류')
+    assert.ok(await at('#modes').isHidden())
+    await click('#clear')
+    await blank()
+    const taper = binary(new CylinderGeometry(19, 30, 70, 40).rotateX(Math.PI / 2))
+    await page.evaluate((bytes) => {
+      const dt = new DataTransfer()
+      dt.items.add(new File([new Uint8Array(bytes)], '원뿔대.stl'))
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt }))
+    }, Array.from(taper))
+    await done()
+    assert.equal(await read('#pieces'), '예상 1피스')
+    assert.ok(await at('#modes').isHidden())
+    assert.match(await read('#moldNote'), /분할선이 없습니다/)
+    await page.reload()
+    await blank()
     assert.deepEqual(requests, [])
     assert.deepEqual(errors, [])
     console.log('Browser checks passed: ' + (cpu ? 'mobile viewport without WebGL' : 'desktop'))

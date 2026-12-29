@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { example, prepare } from '../src/model.js'
+import { prepare } from '../src/model.js'
+import { flutedFixture } from './fixture.js'
 import { estimate } from '../src/quote.js'
 import { BoxGeometry, TorusGeometry, SphereGeometry, CylinderGeometry, LatheGeometry, Vector2 } from 'three'
 
@@ -229,13 +230,13 @@ const cases = {
     [37, 10],
     [0, 10],
   ]),
-  vase: example(),
+  vase: flutedFixture(),
   cube: from(new BoxGeometry(20, 20, 20)),
   box: from(new BoxGeometry(60, 60, 60)),
   cylinder: from(new CylinderGeometry(36, 36, 100, 128)),
   frustum: from(new CylinderGeometry(24, 54, 102, 100)),
-  large: Float32Array.from(example(), (v) => v * 1.5),
-  mini: Float32Array.from(example(), (v) => v * 0.5),
+  large: Float32Array.from(flutedFixture(), (v) => v * 1.5),
+  mini: Float32Array.from(flutedFixture(), (v) => v * 0.5),
   plate: from(new CylinderGeometry(80, 70, 16, 128)),
   sphere: from(new SphereGeometry(40, 96, 64)),
   cup: from(
