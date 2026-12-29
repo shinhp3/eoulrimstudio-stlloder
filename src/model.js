@@ -116,6 +116,29 @@ function topology(p) {
   return {adjacent, badEdges}
 }
 
+// Integrate absolute contour turns along the build axis. Flutes and many
+// islands force more slowdowns than one convex perimeter of the same length.
+function printFeatures(p,adjacent,normals,areas,height) {
+  let turns=0, overhang=0, steep=0
+  for (let i=0;i<adjacent.length;i++) {
+    const face=Math.floor(i/3), other=adjacent[i]
+    const a=face*3, b=other*3
+    if (i===a && normals[a+2]<-.45 && normals[a+2]>-.9999) {
+      const contour=areas[face]*Math.hypot(normals[a],normals[a+1])
+      overhang+=contour
+      if (normals[a+2]<-.89) steep+=contour
+    }
+    if (other<=face) continue
+    const end=i%3===2?i-2:i+1
+    const dz=Math.abs(p[3*i+2]-p[3*end+2])
+    if (!dz) continue
+    const cross=normals[a]*normals[b+1]-normals[b]*normals[a+1]
+    const dot=normals[a]*normals[b]+normals[a+1]*normals[b+1]
+    turns+=Math.abs(Math.atan2(cross,dot))*dz
+  }
+  return {turns:height?turns/(2*Math.PI*height):0,overhang,steep}
+}
+
 export function prepare(p) {
   checkCount(p.length/9)
   const min=[Infinity,Infinity,Infinity], max=[-Infinity,-Infinity,-Infinity]
@@ -159,6 +182,7 @@ export function prepare(p) {
   }
   const {adjacent,badEdges}=topology(p)
   const stats={dims,origin,volume:Math.abs(volume),area,horizontal,vertical,count,badEdges,removed}
+  Object.assign(stats,printFeatures(p,adjacent,normals,areas,dims[2]))
   const geometry=new BufferGeometry()
   geometry.setAttribute('position',new BufferAttribute(p,3))
   const tree=new MeshBVH(geometry,{indirect:true})
