@@ -16,13 +16,15 @@ function smoothExample(g) {
 }
 
 const clay = new T.ShaderMaterial({
-  side:T.DoubleSide, uniforms:{heat:{value:true}},
-  vertexShader: 'attribute float flag; varying float f; varying vec3 n; void main(){f=flag;n=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  side:T.DoubleSide, uniforms:{heat:{value:true},cut:{value:new T.Vector4(0,0,0,1)}},
+  vertexShader: 'attribute float flag; uniform vec4 cut; varying float d; varying float f; varying vec3 n; void main(){d=dot(cut,vec4(position,1.));f=flag;n=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
   fragmentShader: `
     uniform bool heat;
     varying vec3 n;
     varying float f;
+    varying float d;
     void main(){
+      if(d<0.) discard;
       vec3 N=normalize(n)*(gl_FrontFacing?1.:-1.);
       vec3 key=normalize(vec3(-.62,.76,.56));
       float light=dot(N,key);
@@ -38,6 +40,8 @@ const clay = new T.ShaderMaterial({
       float bounce=.09*pow(max(dot(N,normalize(vec3(.95,.25,-.20))),0.),3.);
       float grain=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5;
       vec3 result=color*diffuse+vec3(shine+bounce+rim*.14+grain*.021);
+      if(!gl_FrontFacing) result*=.74;
+      if(d<fwidth(d)*1.5) result=vec3(.05,.36,.28);
       gl_FragColor=vec4(result,1.);
     }
   `
@@ -61,7 +65,7 @@ const ground=new T.Mesh(new T.PlaneGeometry(12,12),new T.ShaderMaterial({
   `
 }))
 
-export function viewer(container,axes) {
+export function viewer(container,axes,onPick,clearPick) {
   const renderer=new T.WebGLRenderer({antialias:true,alpha:true})
   renderer.setPixelRatio(Math.min(devicePixelRatio,2))
   container.appendChild(renderer.domElement)
@@ -73,7 +77,36 @@ export function viewer(container,axes) {
   controls.zoomToCursor=true
   const scene=new T.Scene()
   scene.add(ground)
-  let mesh,span=1, width=0,height=0,baseHeight=1.55
+  let mesh,span=1, width=0,height=0,baseHeight=1.55,press,pinned
+  const pickRay=new T.Raycaster()
+  const pointer=new T.Vector2()
+  const canvas=renderer.domElement
+  canvas.addEventListener('pointerdown',e=>{
+    press=e.button===0 && e.isPrimary?[e.clientX,e.clientY]:null
+  })
+  canvas.addEventListener('pointerup',e=>{
+    if(!mesh || !press || Math.hypot(e.clientX-press[0],e.clientY-press[1])>4) return
+    const rect=canvas.getBoundingClientRect()
+    pointer.set((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2)
+    pickRay.setFromCamera(pointer,camera)
+    const cut=clay.uniforms.cut.value
+    const hit=pickRay.intersectObject(mesh,false).find(({point})=>
+      (point.x*cut.x+point.y*cut.y+point.z*cut.z)*span+cut.w>=0)
+    if(hit) select(hit.point,hit.faceIndex)
+    else clearPick()
+  })
+  function select(position,face) {
+    pinned=position.clone()
+    onPick(face,position.clone().multiplyScalar(span).toArray())
+    placePin()
+  }
+  function placePin() {
+    if(!pinned) return
+    const clip=pinned.clone().project(camera)
+    const pin=document.getElementById('pin')
+    pin.style.left=(clip.x+1)*50+'%'
+    pin.style.top=(1-clip.y)*50+'%'
+  }
   const eye=new T.Vector3(.52,-.85,.31).normalize()
   const ctx=axes.getContext('2d')
   function drawAxes(){
@@ -102,6 +135,7 @@ export function viewer(container,axes) {
     ground.visible=camera.position.z>0
     renderer.render(scene,camera)
     drawAxes()
+    placePin()
   }
   function resize(){
     width=container.clientWidth; height=container.clientHeight
@@ -124,13 +158,14 @@ export function viewer(container,axes) {
     controls.update()
     render()
   }
-  function fit(){view(new T.Vector3(),eye,1)}
+  function fit(){clearPick();view(new T.Vector3(),eye,1)}
   function zoom(factor){
     camera.zoom=T.MathUtils.clamp(camera.zoom*factor,controls.minZoom,controls.maxZoom)
     camera.updateProjectionMatrix()
     render()
   }
   controls.addEventListener('change',render)
+  controls.addEventListener('start',clearPick)
   new ResizeObserver(resize).observe(container)
   resize()
   function setModel(positions,stats,isDemo) {
@@ -165,10 +200,17 @@ export function viewer(container,axes) {
     const normal=new T.Vector3().fromBufferAttribute(mesh.geometry.attributes.normal,face*3)
     const dir=normal.multiplyScalar(.77).addScaledVector(eye,.23).normalize()
     view(p,dir,2.45)
+    select(p,face)
   }
   function mode(active) {
     clay.uniforms.heat.value=active
     render()
   }
-  return {setModel,fit,zoom,paint,mode,focus}
+  function cut(axis,sign,distance){
+    const v=clay.uniforms.cut.value.set(0,0,0,1)
+    if(axis!==null) v.setComponent(axis,sign).w=-distance*sign
+    clearPick()
+    render()
+  }
+  return {setModel,fit,zoom,paint,mode,focus,cut}
 }

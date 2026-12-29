@@ -73,7 +73,7 @@ export function example() {
 
 // Reconstruct shared vertices and opposite edges using compact open-address tables.
 // Adjacent triangles must use their common edge in opposite directions.
-function topology(p) {
+export function topology(p) {
   const vertexCount = p.length/3
   const size = 2 ** Math.ceil(Math.log2(vertexCount*1.5))
   const table = new Uint32Array(size), mask = size-1
@@ -154,7 +154,7 @@ export function prepare(p) {
   for (let i=0; i<p.length; i++) p[i]=(p[i]-origin[i%3]) || 0
   let volume=0, area=0, count=0, horizontal=0, vertical=0
   const a=new Vector3(), b=new Vector3(), c=new Vector3(), cross=new Vector3()
-  const normals=new Float32Array(p.length/3), areas=new Float64Array(p.length/9)
+  let normals=new Float32Array(p.length/3), areas=new Float64Array(p.length/9)
   for (let i=0; i<p.length; i+=9) {
     a.fromArray(p,i)
     b.fromArray(p,i+3).sub(a)
@@ -174,6 +174,8 @@ export function prepare(p) {
   checkCount(count)
   const removed=p.length/9-count
   p=p.subarray(0,count*9)
+  normals=normals.subarray(0,count*3)
+  areas=areas.subarray(0,count)
   if (volume<0) {
     for (let i=0;i<normals.length;i++) normals[i]*=-1
     for (let i=0;i<p.length;i+=9) for (let j=i+3;j<i+6;j++) {

@@ -14,7 +14,52 @@ let options={axis:2,sign:1,split:false,draft:2,omitBase:true}
 let params={...defaults}
 let name='골 화병.stl',stats,report,worker,busy=false,toastTimer
 const url=URL.createObjectURL(new Blob([WORKER_CODE],{type:'text/javascript'}))
-const scene=viewer($('canvas'),$('axes'))
+const scene=viewer($('canvas'),$('axes'),pick,clearPick)
+let probeId=0,cutAxis=1,cutSign=1
+function clearPick(){
+  probeId++
+  $('pin').hidden=$('inspect').hidden=true
+}
+function pick(face,point) {
+  if(busy || !worker) return
+  worker.postMessage({action:'probe',face,point,options,id:++probeId})
+}
+function showProbe({kind,angle,height,distance}) {
+  const mm=value=>fmt(value*params.scale/100,2)+' mm'
+  const messages={
+    base:['검사 제외 · 접촉면','일체형의 바닥 접촉면으로 설정된 곳입니다.'],
+    clear:['간섭 미검출','이 지점에서는 분리 방향으로 걸리는 면을 찾지 못했습니다.'],
+    reverse:['언더컷 의심 · 역경사','석고를 '+dirLabel()+'로 빼면 이 면에 걸립니다. 분리 방향을 바꾸거나 분할을 검토하세요.'],
+    blocked:['언더컷 의심 · 가려짐','분리 경로 '+mm(distance||0)+' 앞에서 다른 면과 만납니다. 분할 위치를 확인하세요.'],
+    shallow:['경사 부족','분리 방향에 가까이 평행합니다. 마찰을 줄일 수 있게 경사를 늘려 보세요.']
+  }
+  const color=kind==='shallow'?'#9d6100':kind==='blocked'||kind==='reverse'?'#b93823':'var(--green)'
+  $('pin').style.background=$('kind').style.color=color
+  put('kind',messages[kind][0])
+  put('pointInfo','높이 '+mm(Math.max(0,height))+(angle==null?'':' · 경사 '+fmt(angle,2)+'°'))
+  put('pointReason',messages[kind][1])
+  $('pin').hidden=$('inspect').hidden=false
+}
+$('dismiss').onclick=clearPick
+function updateCut(){
+  if(!stats) return
+  const fraction=Number($('cutRange').value)/100
+  const extent=stats.dims[cutAxis]
+  scene.cut($('section').hidden?null:cutAxis,cutSign,(fraction-.5)*extent)
+  put('cutPosition','XYZ'[cutAxis]+' '+fmt(fraction*extent*params.scale/100)+' mm')
+  ;[...$('cutAxis').children].forEach((b,i)=>setPressed(b,i===cutAxis))
+}
+function section(active) {
+  $('section').hidden=!active
+  setPressed($('slice'),active)
+  if(active){cutAxis=1;cutSign=1;$('cutRange').value=50}
+  updateCut()
+}
+$('slice').onclick=()=>section($('section').hidden)
+$('endSlice').onclick=()=>section(false)
+$('flip').onclick=()=>{cutSign*=-1;updateCut()}
+$('cutRange').oninput=updateCut
+;[...$('cutAxis').children].forEach((b,i)=>b.onclick=()=>{cutAxis=i;updateCut()})
 
 function notify(message) {
   put('toast',message)
@@ -24,7 +69,9 @@ function notify(message) {
 }
 function lock(active) {
   busy=active
+  if(active) clearPick()
   $('busy').hidden=!active
+  $('compare').disabled=active||!stats
   for (const button of document.querySelectorAll('#directions button,#split button,#save,#upload,#reload,#locate,.gear,#regions button')) button.disabled=active
   if (!active) {
     $('locate').disabled=!report?.groupCount
@@ -36,8 +83,55 @@ function mode(heat) {
   setPressed($('heat'),heat)
   scene.mode(heat)
 }
-function dirLabel(axis=options.axis,sign=options.sign){
-  return (options.split?'±':sign===1?'+':'−')+'XYZ'[axis]
+function dirLabel(axis=options.axis,sign=options.sign,split=options.split){
+  return (split?'±':sign===1?'+':'−')+'XYZ'[axis]
+}
+let comparisonId=0
+$('compare').onclick=()=>{
+  const id=++comparisonId
+  const current=worker, dialog=$('comparison')
+  const entries=[]
+  $('rows').replaceChildren()
+  for(const split of [false,true]) for(const axis of [0,1,2]) for(const sign of split?[1]:[1,-1]){
+    const next={...options,split,axis,sign}
+    const row=document.createElement('button')
+    row.className='compareRow'
+    const label=dirLabel(axis,sign,split)
+    setPressed(row,label===dirLabel())
+    for(const txt of [split?'2분할':'일체형',label,'…','…']){
+      const cell=document.createElement('span')
+      cell.textContent=txt
+      row.append(cell)
+    }
+    row.disabled=true
+    row.onclick=()=>{ dialog.close(); scene.fit(); analyze(next) }
+    entries.push({next,row,label})
+    $('rows').append(row)
+  }
+  let index=0
+  function request(){
+    put('compareStatus','면적 계산 중 · '+index+' / 9')
+    current.postMessage({id,action:'compare',options:entries[index].next})
+  }
+  function receive({data}){
+    if(data.action!=='compare'||data.id!==id||!dialog.open) return
+    if(data.error) {put('compareStatus','비교할 수 없습니다. '+data.error);return}
+    const {row}=entries[index]
+    const {risk,shallow,inspected}=data.summary
+    entries[index].risk=inspected?risk:Infinity
+    row.children[2].textContent=inspected?pct(risk):'—'
+    row.children[3].textContent=inspected?pct(shallow):'—'
+    row.disabled=false
+    if(++index<entries.length) return request()
+    const best=Math.min(...entries.map(e=>e.risk))
+    const lowest=entries.filter(e=>Number.isFinite(e.risk)&&Math.abs(e.risk-best)<1e-6)
+    for(const entry of lowest) entry.row.classList.add('lowest')
+    put('compareStatus',lowest.length?'의심 면적 비율이 가장 낮은 방향은 '+lowest.map(e=>e.label).join(', ')+'입니다.':'검사할 표면이 없습니다.')
+  }
+  dialog.addEventListener('close',()=>current.removeEventListener('message',receive),{once:true})
+  current.addEventListener('message',receive)
+  dialog.showModal()
+  request()
 }
 function directions() {
   ;[...$('split').children].forEach((b,i)=>setPressed(b,Boolean(i)===options.split))
@@ -68,6 +162,7 @@ function showRegions(){
     b.append(a,c)
     b.onclick=()=>{
       mode(true)
+      section(false)
       scene.focus(focus)
       for (const row of list.querySelectorAll('button')) setPressed(row,row===b)
       if (innerWidth<=900) $('viewport').scrollIntoView({block:'center',behavior:'smooth'})
@@ -117,12 +212,18 @@ function run(action, buffer, next, fileName) {
     notify(message)
   }
   current.onmessage=({data})=>{
+    if(data.action==='compare') return
+    if(data.action==='probe') {
+      if(data.id===probeId && data.detail) showProbe(data.detail)
+      return
+    }
     if(data.error) return fail(data.error)
     if(load) {
       worker?.terminate()
       worker=current
       name=fileName || '골 화병.stl'
       stats=data.stats
+      section(false)
       $('demo').hidden=Boolean(fileName)
       scene.setModel(data.p,stats,!fileName)
       params.scale=100
@@ -173,7 +274,7 @@ window.addEventListener('drop',e=>{
 })
 $('plain').onclick=()=>mode(false)
 $('heat').onclick=()=>mode(true)
-$('fit').onclick=()=>scene.fit()
+$('fit').onclick=()=>{section(false);scene.fit()}
 $('plus').onclick=()=>scene.zoom(1.25)
 $('minus').onclick=()=>scene.zoom(.8)
 $('expand').onclick=()=>$('viewport').classList.toggle('big')
@@ -202,6 +303,7 @@ $('printForm').onsubmit=e=>{
   e.preventDefault()
   for(const [key,value] of new FormData(e.target)) params[key]=Number(value)
   $('printSettings').close()
+  updateCut()
   printQuote()
 }
 $('save').onclick=()=>{

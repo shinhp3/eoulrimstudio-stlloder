@@ -1,11 +1,20 @@
 import { example, parseSTL, prepare } from './model.js'
-import { analyze } from './analysis.js'
+import { analyze, probe } from './analysis.js'
+import { refine } from './refine.js'
 
 let model
-self.onmessage = ({data:{action, buffer, options, id}}) => {
+self.onmessage = ({data:{action, buffer, options, id,face,point}}) => {
   try {
+    if(action==='probe') {
+      self.postMessage({action,id,detail:probe(model,options,face,point)})
+      return
+    }
+    if(action==='compare') {
+      self.postMessage({action,id,options,summary:analyze(model,options,true)})
+      return
+    }
     const load=action==='load'
-    const candidate=load ? prepare(buffer ? parseSTL(buffer) : example()) : model
+    const candidate=load ? refine(prepare(buffer ? parseSTL(buffer) : example())) : model
     const report=analyze(candidate,options)
     const response={id,report}
     const transfer=[report.flags.buffer]
@@ -17,6 +26,6 @@ self.onmessage = ({data:{action, buffer, options, id}}) => {
     model=candidate
     self.postMessage(response,transfer)
   } catch (error) {
-    self.postMessage({id,error:error.message})
+    self.postMessage({action,id,error:error.message})
   }
 }
