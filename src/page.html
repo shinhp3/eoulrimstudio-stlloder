@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f8f9f7">
+<title>원형 분석실 · 어울림 스튜디오</title>
+<link rel="icon" href="data:,">
+<!-- style -->
+</head>
+<body>
+<header>
+  <div class="wrap header">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <path d="M11 3h18l-3 6c0 5 11 7 11 16 0 6-4 10-10 12H13C7 35 3 31 3 25c0-9 11-11 11-16z" fill="currentColor"/>
+        <path d="M4 22Q18 29 36 19M3 27Q19 35 37 24M11 11Q20 15 29 11" stroke="white" stroke-width="1.6"/>
+      </svg>어울림 스튜디오
+    </div>
+    <h1>원형 분석실</h1>
+    <nav>
+      <button data-dialog="help" class="ghost" aria-label="사용 가이드"><i data-icon="book"></i><span>사용 가이드</span></button>
+      <button id="upload" class="primary"><i data-icon="upload"></i>STL 불러오기</button>
+      <input type="file" accept=".stl" id="file" hidden>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <section id="viewport" aria-label="3D 원형 미리보기">
+    <div id="canvas"></div>
+    <div class="meta">
+      <div><strong id="name">골 화병.stl</strong><span id="demo">예제</span></div>
+      <span id="dims"></span>
+    </div>
+    <div class="tools">
+      <button id="fit" title="처음 시점으로" aria-label="처음 시점으로"><i data-icon="cube"></i></button>
+      <div>
+        <button id="plus" title="확대" aria-label="확대"><i data-icon="plus"></i></button>
+        <button id="minus" title="축소" aria-label="축소"><i data-icon="minus"></i></button>
+      </div>
+      <button id="expand" title="화면 확장" aria-label="화면 확장"><i data-icon="expand"></i></button>
+    </div>
+    <canvas id="axes" width="180" height="180" aria-label="모델 좌표축"></canvas>
+    <div id="modes" class="floating" role="group" aria-label="표면 표시">
+      <button id="plain" aria-pressed="false"><i data-icon="cube"></i>원형</button>
+      <button id="heat" aria-pressed="true"><i data-icon="scan"></i>언더컷</button>
+    </div>
+    <div id="busy" role="status">원형을 분석하고 있어요…</div>
+    <div id="drop" hidden><i data-icon="upload"></i>STL 파일을 놓아주세요</div>
+  </section>
+  <aside>
+    <section class="card" id="mold">
+      <div class="heading">
+        <h2><i data-icon="layers"></i>석고몰드 분석</h2>
+        <button class="gear" data-dialog="moldSettings" title="분석 설정" aria-label="분석 설정"><i data-icon="sliders"></i></button>
+      </div>
+      <div id="split" class="segment" role="group" aria-label="몰드 구성">
+        <button aria-pressed="true">일체형</button>
+        <button aria-pressed="false">2분할</button>
+      </div>
+      <div class="label">몰드 분리 방향 <button class="info" data-dialog="help" aria-label="분리 방향 도움말"><i data-icon="info"></i></button></div>
+      <div id="directions" role="group" aria-label="몰드 분리 방향"></div>
+      <div id="warning" role="alert" hidden></div>
+      <div class="bar" aria-hidden="true"><b id="riskBar"></b><b id="draftBar"></b></div>
+      <div class="result"><span><b class="dot danger"></b>언더컷 의심</span><strong id="risk">–</strong></div>
+      <div class="result"><span><b class="dot caution"></b>경사 부족 <small id="angle"></small></span><strong id="shallow">–</strong></div>
+      <button id="locate" aria-expanded="false"><i data-icon="target"></i><span id="number">의심 구간 보기</span><i data-icon="down"></i></button>
+      <div id="regions" hidden></div>
+    </section>
+    <section class="card" id="price">
+      <div class="heading">
+        <h2><i data-icon="printer"></i>예상 출력 견적</h2>
+        <button class="gear" data-dialog="printSettings" title="출력 및 단가 설정" aria-label="출력 및 단가 설정"><i data-icon="sliders"></i></button>
+      </div>
+      <div id="total">–</div>
+      <div id="breakdown"></div>
+      <div class="metrics">
+        <div><span><i data-icon="clock"></i>출력 시간</span><strong id="time">–</strong></div>
+        <div><span><i data-icon="spool"></i>PLA 사용량</span><strong id="grams">–</strong></div>
+      </div>
+      <div class="preset"><span id="preset"></span><button class="link" data-dialog="printSettings">설정 변경</button></div>
+    </section>
+    <button id="save"><i data-icon="download"></i>분석 결과 저장</button>
+  </aside>
+  <footer>
+    <span><i data-icon="mouse"></i>드래그로 회전 · 휠로 확대 · 우클릭으로 이동</span>
+    <span><i data-icon="shield"></i>파일은 이 기기에서만 처리됩니다</span>
+  </footer>
+</main>
+<dialog id="help">
+  <form method="dialog">
+    <div class="heading"><h2>사용 가이드</h2><button aria-label="닫기"><i data-icon="close"></i></button></div>
+    <h3>1. 원형 불러오기</h3>
+    <p>STL 파일을 화면에 놓거나 ‘STL 불러오기’를 누르세요. ASCII와 바이너리 형식 모두 지원합니다. 단위는 mm로 가정하며 출력 설정에서 크기를 바꿀 수 있습니다.</p>
+    <h3>2. 석고가 움직이는 방향 선택</h3>
+    <p>원형은 고정하고 석고를 위로 빼면 +Z입니다. 일체형에서는 반대쪽 끝의 평평한 받침면을 기본으로 제외합니다. 2분할은 양쪽 중 한 방향으로라도 빠질 수 있는지 검사합니다. 실제 분할선은 따로 검토해 주세요.</p>
+    <h3>3. 색으로 표시된 부분 확인</h3>
+    <p><b class="dot danger"></b>붉은색은 역경사이거나 다른 면에 가려져 걸릴 수 있는 곳입니다. 분리 방향을 바꾸거나 몰드를 더 나누는 방법을 검토하세요.</p>
+    <p><b class="dot caution"></b>노란색은 분리 방향과 거의 평행해 마찰이 생길 수 있는 곳입니다. 분석 설정에서 기준 각도를 조절할 수 있습니다.</p>
+    <p>비율은 검사한 표면적 기준입니다. ‘의심 구간’을 누르면 큰 구간부터 살펴볼 수 있어요. 표본 검사로 작은 홈이나 내부 간섭을 놓칠 수 있습니다. 수축, 마찰, 석고의 실제 두께를 반영한 탈형 보증은 아닙니다.</p>
+    <h3>4. 견적 확인</h3>
+    <p>부피와 표면적에 출력 설정을 적용한 추정치입니다. 지지대와 후가공은 기본 제외됩니다. 실제 출력 전 슬라이서에서 확인하세요.</p>
+    <button type="button" id="reload" class="primary wide">예제 화병 다시 열기</button>
+  </form>
+</dialog>
+<dialog id="moldSettings">
+  <form id="moldForm">
+    <div class="heading"><h2>분석 설정</h2><button type="button" data-close aria-label="닫기"><i data-icon="close"></i></button></div>
+    <label>경사 부족 기준 (°)<input name="draft" type="number" min="0" max="30" step="0.1" required value="2"></label>
+    <p>분리 방향에 평행한 면이 0°입니다. 기준 미만은 노란색으로 표시합니다. 0°로 설정하면 경사 부족 표시가 꺼집니다.</p>
+    <label class="check"><input type="checkbox" name="omitBase" checked>일체형에서 바닥 접촉면 제외</label>
+    <p>분리 방향 반대편 끝에 있는 평면이 석고에 닿지 않는 경우에 사용하세요.</p>
+    <button class="primary wide">적용하기</button>
+  </form>
+</dialog>
+<dialog id="printSettings">
+  <form id="printForm">
+    <div class="heading"><h2>출력 및 단가 설정</h2><button type="button" data-close aria-label="닫기"><i data-icon="close"></i></button></div>
+    <h3>출력 조건</h3>
+    <div class="fields">
+      <label>크기 배율 (%)<input name="scale" type="number" min="0.1" max="10000" step="0.1" required></label>
+      <label>층 높이 (mm)<select name="layer"><option>0.08</option><option>0.12</option><option>0.16</option><option>0.2</option><option>0.24</option><option>0.28</option></select></label>
+      <label>내부 채움 (%)<input name="infill" type="number" min="0" max="100" required></label>
+      <label>벽 개수<input name="walls" type="number" min="1" max="20" required></label>
+      <label>출력 속도 (mm/s)<input name="speed" type="number" min="5" max="500" required></label>
+      <label>추가 재료·시간 (%)<input name="extra" type="number" min="0" max="500" required></label>
+    </div>
+    <p>+Z 적층 · 선폭 0.42 mm · 상하 각 4층 · 최대 유량 18 mm³/s · PLA 1.24 g/cm³. 지지대나 손실분은 추가 비율로 반영하세요.</p>
+    <h3>견적 단가</h3>
+    <div class="fields">
+      <label>PLA (원/kg)<input type="number" name="kg" min="0" max="1000000" required></label>
+      <label>출력비 (원/시간)<input type="number" name="hourly" min="0" max="1000000" required></label>
+    </div>
+    <p>PLA 4종 평균 18,875원/kg · 국내 출력 대행 요금을 참고해 시간당 2,500원으로 설정했습니다. 재료비와 시간 비용만 합산합니다.</p>
+    <div class="actions"><button type="button" id="reset">기본값</button><button class="primary">적용하기</button></div>
+  </form>
+</dialog>
+<div id="toast" role="alert" hidden></div>
+<!-- app -->
+</body>
+</html>
