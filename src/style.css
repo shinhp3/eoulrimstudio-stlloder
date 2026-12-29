@@ -566,13 +566,13 @@ footer svg {
   max-width: 90vw;
 }
 #warning {
-  background: #fff0e7;
-  color: #9b3c24;
+  background: #f1f6f2;
+  color: #415e50;
   line-height: 1.6;
   border-radius: 8px;
   font-size: 13px;
   padding: 10px;
-  margin-top: 12px;
+  margin-bottom: 10px;
 }
 dialog {
   width: min(455px, 94vw);

@@ -122,6 +122,7 @@ function pair(points, test, dir) {
     width = Math.max(width, Math.abs(coords[i]))
     bad += positive[i]
   }
+  if (!width) return null
   for (let i = 0; i < points.length; i++) {
     const index = Math.max(0, Math.min(255, Math.floor(128 + (coords[i] * 128) / width)))
     bins[index] += negative[i] - positive[i]
@@ -189,7 +190,7 @@ function contour(model, points, test, axis, reverse = false) {
       const k = queue[j] * 3
       for (let e = k; e < k + 3; e++) {
         const neighbor = adjacent[e]
-        if (!seen[neighbor] && side[neighbor] === side[i]) {
+        if (neighbor >= 0 && !seen[neighbor] && side[neighbor] === side[i]) {
           queue[tail++] = neighbor
           seen[neighbor] = 1
         }
@@ -263,10 +264,18 @@ function caps(layout, points, down, up, consider) {
 }
 
 export function estimateMold(model) {
+  if (model.stats.sheetNormal) {
+    return { pieces: 1, planes: [], lower: null, upper: null, flat: true }
+  }
+  // The layout search tests travel from the actual surface. It works
+  // independently of the volume and filling assumptions used for pricing.
+  const plan = layoutForSurface(model)
+  plan.multiple = !connected(model)
+  return plan
+}
+
+function layoutForSurface(model) {
   const { stats } = model
-  const unavailable = (reason) => ({ pieces: null, reason, planes: [], lower: null, upper: null })
-  if (stats.badEdges || !stats.volume || stats.dims.some((d) => !d)) return unavailable('open')
-  if (!connected(model)) return unavailable('separate')
   const points = samples(model).sort((a, b) => a.pos[2] - b.pos[2])
   const test = travelTests(model, points)
   if (openEnd(model, points, test))
@@ -298,6 +307,7 @@ export function estimateMold(model) {
     ...[45, 135, 15, 30, 60, 75, 105, 120, 150, 165].map((a) => direction((a * Math.PI) / 180)),
   ]) {
     const layout = pair(points, test, dir)
+    if (!layout) continue
     consider(layout)
     if (score === 0) {
       const axis = [X, Y, Z].indexOf(dir)

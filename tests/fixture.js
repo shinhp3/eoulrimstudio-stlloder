@@ -56,3 +56,13 @@ export function flutedFixture() {
     }
   return new Float32Array(out)
 }
+
+// Two short edges oppose one long edge, with a zero-area triangle
+// between them. The geometry and enclosed volume are unchanged.
+export function withCollapsedFace(p) {
+  const a = p.slice(0, 3),
+    b = p.slice(3, 6),
+    c = p.slice(6, 9)
+  const mid = a.map((v, i) => (v + b[i]) / 2)
+  return Float32Array.from([...a, ...mid, ...c, ...mid, ...b, ...c, ...a, ...b, ...mid, ...p.subarray(9)])
+}

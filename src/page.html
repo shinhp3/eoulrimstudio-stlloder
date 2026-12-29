@@ -77,7 +77,6 @@
       <div id="pieces"></div>
       <div id="legend"><span class="line"></span>예상 분할선<span id="lineStatus"></span></div>
       <p id="moldNote"></p>
-      <div id="warning" role="alert" hidden></div>
     </section>
     <section class="card" id="price">
       <div class="heading">
@@ -90,6 +89,7 @@
         <div><span><i data-icon="clock"></i>출력 시간</span><strong id="time"></strong><small id="layers"></small></div>
         <div><span><i data-icon="spool"></i>PLA 사용량</span><strong id="grams"></strong><small id="length"></small></div>
       </div>
+      <p id="warning" hidden></p>
       <p id="sizeAlert" hidden></p>
       <div class="preset"><span id="preset"></span><button class="link" data-dialog="printSettings">설정 변경</button></div>
     </section>
@@ -112,9 +112,10 @@
     <p>바이너리 또는 ASCII 형식의 STL 파일을 선택하거나 화면에 놓으세요. 좌표 단위는 mm입니다. 파일을 닫거나 새로고침하면 빈 화면으로 돌아갑니다.</p>
     <h3>2. 예상 피스 수와 분할선 확인</h3>
     <p>원형 표면의 여러 지점에서 석고를 뺄 수 있는 방향을 비교해 분할 방법 한 가지를 예상합니다. ‘원형’과 ‘예상 분할선’을 전환하고 모델을 돌려 선의 위치를 살펴보세요. 1피스로 예상하면 분할선이 없습니다.</p>
-    <p>피스 수와 분할선은 모두 예상입니다. 원형의 배치, 주입구, 굽, 몰드 두께와 제작 방식에 따라 달라집니다. 닫히지 않은 모델이나 여러 덩어리로 나뉜 모델은 피스 수를 표시하지 않습니다.</p>
+    <p>피스 수와 분할선은 모두 예상입니다. 원형의 배치, 주입구, 굽, 몰드 두께와 제작 방식에 따라 달라집니다. 면이 열려 있어도 보이는 표면을 기준으로 예상하며, 분리된 부분은 한 원형으로 간주합니다.</p>
     <h3>3. 출력 견적 확인</h3>
     <p>출력 설정에서 배율과 단가를 조정하세요. 견적은 PLA 원형 출력비만 포함합니다. 석고몰드 제작과 후가공, 지지대는 기본 제외됩니다. 실제 출력 전 슬라이서에서 확인하세요.</p>
+    <p>분석 중 면 연결을 자동으로 보정해도 원본 STL은 바뀌지 않습니다. 부피가 불분명하면 벽 두께만으로 출력량을 계산합니다.</p>
     <p>결과 이미지는 현재 시점으로 저장합니다. 새 파일을 열면 배율은 100%로 돌아갑니다.</p>
   </form>
 </dialog>
@@ -130,6 +131,7 @@
       <label>출력 속도 (mm/s)<input name="speed" type="number" min="5" max="500" required></label>
       <label>추가 재료·시간 (%)<input name="extra" type="number" min="0" max="500" required></label>
     </div>
+    <p id="shellHint" hidden>이 모델은 표면적에 벽 두께(0.42 mm × 벽 개수)를 곱해 추정합니다. 내부 채움은 적용하지 않습니다.</p>
     <p>X1 Carbon 0.4 mm 기준 근사 · +Z 적층 · 선폭 0.42 mm · 상하 합계 8층 · 최대 유량 21 mm³/s · PLA 1.24 g/cm³. 지지대나 손실분은 추가 비율로 반영하세요.</p>
     <h3>견적 단가</h3>
     <div class="fields">

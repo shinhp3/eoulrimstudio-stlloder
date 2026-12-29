@@ -33,7 +33,17 @@ export function saveImage({ snapshot, name, params, report, won }) {
   text('어울림 스튜디오    /    원형 분석실', 56, 77, 25, green, 700)
   text(new Date().toLocaleDateString('ko-KR'), 1024, 77, 22, muted, 500, 'right')
   text(name.length > 46 ? name.slice(0, 40) + '… .stl' : name, 56, 151, 43, ink, 700)
-  text(value('dims') + '   ·   배율 ' + params.scale + '%', 56, 199, 23, muted)
+  text(
+    value('dims') +
+      '   ·   배율 ' +
+      params.scale +
+      '%' +
+      (value('repair') ? '   ·   분석용 면 연결 보정' : ''),
+    56,
+    199,
+    23,
+    muted,
+  )
   box(56, 235, 968, 495, '#f2f4f1')
   const frame = snapshot()
   const scale = Math.min(968 / frame.width, 495 / frame.height)
@@ -85,16 +95,23 @@ export function saveImage({ snapshot, name, params, report, won }) {
     muted,
   )
   box(56, 1230, 968, 2, '#e3e9e5')
-  const warning = value('warning') || value('sizeAlert')
+  const warning = value('sizeAlert')
+  const basis = value('warning')
   text(
-    warning || '석고몰드 제작비, 후가공, 배송비를 제외한 출력 추정 금액입니다.',
+    basis || '석고몰드 제작비, 후가공, 배송비를 제외한 출력 추정 금액입니다.',
     56,
     1285,
     21,
-    warning ? '#a14121' : muted,
+    basis ? green : muted,
     600,
   )
-  text('실제 출력 전 슬라이서에서 확인하고 분할선, 마찰, 수축을 별도로 검토하세요.', 56, 1327, 21, muted)
+  text(
+    warning || '실제 출력 전 슬라이서에서 확인하고 분할선, 마찰, 수축을 별도로 검토하세요.',
+    56,
+    1327,
+    21,
+    warning ? '#a14121' : muted,
+  )
   canvas.toBlob((blob) => {
     if (blob) download(name.replace(/\.stl$/i, '') + '-원형분석.png', blob)
   }, 'image/png')

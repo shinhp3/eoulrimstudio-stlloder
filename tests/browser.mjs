@@ -1,10 +1,11 @@
 import { chromium } from 'playwright-core'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import { BoxGeometry, CylinderGeometry } from 'three'
+import { BoxGeometry, CylinderGeometry, SphereGeometry } from 'three'
+import { withCollapsedFace } from './fixture.js'
 
-function binary(geometry = new BoxGeometry(20, 20, 20)) {
-  const vertices = geometry.toNonIndexed().attributes.position.array
+function binary(geometry = new BoxGeometry(20, 20, 20), transform = (p) => p) {
+  const vertices = transform(geometry.toNonIndexed().attributes.position.array)
   const buffer = Buffer.alloc(84 + (vertices.length / 9) * 50)
   buffer.writeUInt32LE(vertices.length / 9, 80)
   for (let i = 0; i < vertices.length; i++)
@@ -111,14 +112,48 @@ for (const cpu of [false, true]) {
     assert.match(txt, /3,000원\/시간/)
     await upload(Buffer.from('bad'), 'bad.stl')
     assert.equal(await read('#name'), '큐브.stl')
+    await upload(binary(undefined, withCollapsedFace), '이음새.stl')
+    assert.equal(await read('#pieces'), '예상 2피스')
+    assert.match(await read('#repair'), /보정/)
+    assert.equal(await read('#lineStatus'), '표시 중')
+    assert.ok(await at('#warning').isHidden())
+    assert.match(await read('#total'), /[0-9]원/)
+    await upload(
+      binary(new SphereGeometry(25, 32, 32), (p) => p.slice(9)),
+      '작은틈.stl',
+    )
+    assert.match(await read('#warning'), /작은 틈/)
+    assert.equal(await read('#pieces'), '예상 2피스')
+    assert.match(await read('#time'), /분/)
+    await upload(
+      binary(undefined, (p) => p.slice(18)),
+      '열린원형.stl',
+    )
+    assert.equal(await read('#pieces'), '예상 2피스')
+    assert.equal(await read('#lineStatus'), '표시 중')
+    assert.ok((await seamPixels(await download('#saveImage'))) > 50)
+    assert.match(await read('#warning'), /0\.84 mm/)
+    assert.doesNotMatch(await read('#preset'), /채움/)
+    const weight = await read('#grams')
+    await click('#price .gear')
+    assert.ok(await at('[name=infill]').isDisabled())
+    await at('[name=walls]').fill('4')
+    await click('#printForm .primary')
+    assert.notEqual(await read('#grams'), weight)
+    assert.match(await read('#warning'), /1\.68 mm/)
+    const openText = (await download('#save')).toString()
+    assert.match(openText, /1\.68 mm/)
+    assert.doesNotMatch(openText, /보류|닫힌 입체|NaN|Infinity/)
     await upload(
       Buffer.from(
         'solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 10 0\nendloop\nendfacet\nendsolid x',
       ),
       '열림.stl',
     )
-    assert.equal(await read('#total'), '견적 보류')
-    assert.equal(await read('#pieces'), '예상 보류')
+    assert.match(await read('#total'), /[0-9]원/)
+    assert.equal(await read('#pieces'), '예상 1피스')
+    assert.match(await read('#moldNote'), /평평한/)
+    assert.ok(await at('#repair').isHidden())
     assert.ok(await at('#modes').isHidden())
     await click('#clear')
     await blank()
@@ -132,6 +167,11 @@ for (const cpu of [false, true]) {
     assert.equal(await read('#pieces'), '예상 1피스')
     assert.ok(await at('#modes').isHidden())
     assert.match(await read('#moldNote'), /분할선이 없습니다/)
+    assert.ok(await at('#warning').isHidden())
+    await click('#price .gear')
+    assert.ok(await at('[name=infill]').isEnabled())
+    assert.equal(await at('[name=infill]').inputValue(), '15')
+    await click('#printForm .primary')
     await page.reload()
     await blank()
     assert.deepEqual(requests, [])

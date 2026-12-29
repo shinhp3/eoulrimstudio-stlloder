@@ -50,49 +50,54 @@ function mode(show) {
   put('lineStatus', show ? '표시 중' : '숨김')
   scene.mode(hasLines && show)
 }
+function moldNote() {
+  if (!report.pieces) return '이 형상은 분할선을 특정하기 어렵습니다. 원형과 출력 견적을 확인하세요.'
+  if (report.flat) return '평평한 면 한쪽에 석고를 뜨는 경우를 가정했습니다. 예상 분할선이 없습니다.'
+  if (report.pieces === 1)
+    return stats.badEdges
+      ? '열린 표면을 기준으로 한 피스로 예상해 분할선이 없습니다.'
+      : '한 피스로 예상해 분할선이 없습니다. 실제 제작 방식에 따라 추가 피스가 필요할 수 있습니다.'
+  if (report.multiple) return '분리된 표면을 한 원형으로 보고 예상했습니다. 제작 전에 피스 구성을 확인하세요.'
+  if (stats.badEdges)
+    return '열린 면을 포함해 분할을 예상했습니다. 실제 제작 시 피스 수와 선의 위치가 달라질 수 있습니다.'
+  if (report.approximate)
+    return '복잡한 형상이라 추가 피스가 필요할 수 있습니다. 표시된 수와 분할선은 참고용 예상입니다.'
+  return notice
+}
 function showPlan() {
   const pieces = report.pieces
-  put('pieces', pieces ? '예상 ' + pieces + '피스' : '예상 보류')
+  put('pieces', pieces ? '예상 ' + pieces + '피스' : '별도 검토 필요')
   $('pieces').classList.toggle('unknown', !pieces)
-  let note = notice
-  if (pieces === 1)
-    note = '한 피스로 예상해 분할선이 없습니다. 실제 제작 방식에 따라 추가 피스가 필요할 수 있습니다.'
-  if (report.approximate)
-    note = '복잡한 형상이라 추가 피스가 필요할 수 있습니다. 표시된 수와 분할선은 참고용 예상입니다.'
-  if (!pieces)
-    note =
-      report.reason === 'open'
-        ? '닫힌 입체 파일을 올리면 예상 피스 수와 분할선을 확인할 수 있습니다.'
-        : report.reason === 'separate'
-          ? '분리된 표면이 여러 개입니다. 원형 한 개로 연결된 파일을 올려 주세요.'
-          : '이 형상은 분할선을 예상하기 어렵습니다. 제작 전에 별도로 검토하세요.'
-  put('moldNote', note)
-  const invalid = stats.badEdges || !stats.volume
-  $('warning').hidden = !invalid
-  put('warning', invalid ? '열린 면 또는 연결 오류가 있어 출력 견적을 보류했습니다.' : '')
+  put('moldNote', moldNote())
   mode(pieces > 1)
 }
 function printQuote() {
   if (!stats) return
   const result = estimate(stats, params)
+  const thickness = fmt(result.wallThickness, 2) + ' mm'
+  const assumption = result.shell
+    ? '표면적과 벽 두께 ' + thickness + '로 계산했습니다. 내부 채움은 제외했습니다.'
+    : stats.patch
+      ? '작은 틈을 메운 것으로 가정해 출력량을 계산했습니다.'
+      : ''
+  $('warning').hidden = !assumption
+  put('warning', assumption)
+  $('printForm').elements.infill.disabled = result.shell
+  $('shellHint').hidden = !result.shell
   put('dims', stats.dims.map((d) => fmt((d * params.scale) / 100, 2)).join(' × ') + ' mm')
-  put('preset', 'PLA · ' + params.layer + ' mm · 채움 ' + params.infill + '%')
-  put('total', result ? fmt(result.total) : '견적 보류')
-  if (result) {
-    const unit = document.createElement('small')
-    unit.textContent = '원'
-    $('total').append(unit)
-  }
   put(
-    'breakdown',
-    result
-      ? '재료비 ' + won(result.material) + '  +  출력비 ' + won(result.machine)
-      : '닫힌 입체로 수정한 후 다시 불러오세요.',
+    'preset',
+    'PLA · ' + params.layer + ' mm · ' + (result.shell ? '벽 ' + thickness : '채움 ' + params.infill + '%'),
   )
-  put('time', result ? duration(result.minutes) : '—')
-  put('grams', result ? fmt(result.grams) + ' g' : '—')
-  put('layers', result ? '총 ' + fmt(result.layers) + '층' : '')
-  put('length', result ? fmt(result.meters) + ' m' : '')
+  put('total', fmt(result.total))
+  const unit = document.createElement('small')
+  unit.textContent = '원'
+  $('total').append(unit)
+  put('breakdown', '재료비 ' + won(result.material) + '  +  출력비 ' + won(result.machine))
+  put('time', duration(result.minutes))
+  put('grams', fmt(result.grams) + ' g')
+  put('layers', '총 ' + fmt(result.layers) + '층')
+  put('length', fmt(result.meters) + ' m')
   const span = (Math.max(...stats.dims) * params.scale) / 100
   const warning =
     span > 256 || (stats.dims[2] * params.scale) / 100 > 250
@@ -114,8 +119,9 @@ function display(fileName, data) {
   params.scale = 100
   put('name', name)
   $('name').title = name
-  $('repair').hidden = !stats.joined
-  put('repair', stats.joined ? '분석용 복사본에서 이음새 정점 ' + fmt(stats.joined) + '개 연결' : '')
+  const repaired = stats.joined || stats.splits || stats.flipped
+  $('repair').hidden = !repaired
+  put('repair', repaired ? '분석용 복사본에서 면 연결을 보정했습니다.' : '')
   showPlan()
   printQuote()
 }
@@ -260,9 +266,7 @@ $('save').onclick = () => {
       params.extra +
       '%',
     'PLA ' + won(params.kg) + '/kg · 출력 ' + won(params.hourly) + '/시간',
-    result
-      ? duration(result.minutes) + ' · ' + fmt(result.grams) + ' g · ' + fmt(result.meters) + ' m'
-      : '견적 보류',
+    duration(result.minutes) + ' · ' + fmt(result.grams) + ' g · ' + fmt(result.meters) + ' m',
     $('breakdown').textContent,
     '합계 ' + $('total').textContent,
     $('sizeAlert').textContent,

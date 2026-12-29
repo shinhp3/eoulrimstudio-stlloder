@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, Vector3 } from 'three'
 import { MeshBVH } from 'three-mesh-bvh'
+import { orientFaces, patchEstimate, splitJunctions } from './repair.js'
 
 export const MAX_FACES = 800000
 export const MAX_BYTES = 64 * 1024 * 1024
@@ -72,7 +73,9 @@ export function topology(p) {
   table.fill(0)
   const adjacent = new Int32Array(vertexCount).fill(-1)
   const next = (i) => (i % 3 === 2 ? i - 2 : i + 1)
-  let badEdges = 0
+  let badEdges = 0,
+    reversed = null,
+    nonManifold = false
   for (let i = 0; i < vertexCount; i++) {
     const a = ids[i],
       b = ids[next(i)]
@@ -82,8 +85,13 @@ export function topology(p) {
         c = ids[j],
         d = ids[next(j)]
       if ((a === c && b === d) || (a === d && b === c)) {
-        if (adjacent[j] !== -1 || a === c) badEdges++
+        if (adjacent[j] !== -1) nonManifold = true
         else {
+          if (a === c) {
+            reversed ??= new Uint8Array(vertexCount)
+            reversed[i] = reversed[j] = 1
+            badEdges++
+          }
           adjacent[j] = Math.floor(i / 3)
           adjacent[i] = Math.floor(j / 3)
         }
@@ -94,12 +102,12 @@ export function topology(p) {
     if (!table[h]) table[h] = i + 1
   }
   for (const index of adjacent) if (index === -1) badEdges++
-  return { adjacent, badEdges, boundaryIds: badEdges ? ids : null }
+  return { adjacent, badEdges, reversed, nonManifold, boundaryIds: badEdges ? ids : null }
 }
 
 // Many revolved STL files encode the same seam twice with tiny trigonometric
-// differences. Only consider vertices on unmatched edges. Discard the repair
-// unless it closes every edge and preserves every nondegenerate triangle.
+// differences. Only consider vertices on unmatched edges. A separate
+// opening on the same surface should not prevent welding this seam.
 function closeSeams(p, { adjacent, boundaryIds: ids, badEdges }, span) {
   if (!badEdges || badEdges > 50000) return null
   const tolerance = Math.min(span * 1e-6, 0.0001)
@@ -144,8 +152,25 @@ function closeSeams(p, { adjacent, boundaryIds: ids, badEdges }, span) {
     if (target === undefined || target === ids[i]) continue
     for (let j = 0; j < 3; j++) copy[i * 3 + j] = p[target * 3 + j]
   }
-  if (topology(copy).badEdges) return null
   return { copy, joined }
+}
+
+function repairMesh(p, graph, span) {
+  const repairs = {}
+  let copy = p
+  const apply = (candidate) => {
+    if (!candidate) return
+    const next = topology(candidate.copy)
+    if (next.badEdges >= graph.badEdges || (next.nonManifold && !graph.nonManifold)) return
+    const { copy: positions, ...changes } = candidate
+    Object.assign(repairs, changes)
+    graph = next
+    copy = positions
+  }
+  apply(closeSeams(copy, graph, span))
+  apply(orientFaces(copy, graph))
+  apply(splitJunctions(copy, graph, MAX_FACES - p.length / 9))
+  return copy === p ? null : { copy, repairs }
 }
 
 // Integrate absolute contour turns along the build axis. Flutes and many
@@ -176,6 +201,18 @@ function printFeatures(p, adjacent, normals, areas, height) {
     turns += Math.abs(Math.atan2(cross, dot)) * dz
   }
   return { turns: height ? turns / (2 * Math.PI * height) : 0, overhang, slopes }
+}
+
+// A flat sheet has no thickness to split, even when it is tilted in XYZ.
+function sheetNormal(p, areas, normals, span) {
+  let face = 0
+  for (let i = 1; i < areas.length; i++) if (areas[i] > areas[face]) face = i
+  const n = new Vector3().fromArray(normals, face * 3)
+  const point = new Vector3().fromArray(p, face * 9)
+  const offset = n.dot(point),
+    eps = span * 1e-7
+  for (let i = 0; i < p.length; i += 3) if (Math.abs(n.dot(point.fromArray(p, i)) - offset) > eps) return null
+  return n.toArray()
 }
 
 export function prepare(p, allowRepair = true) {
@@ -236,12 +273,13 @@ export function prepare(p, allowRepair = true) {
   const graph = topology(p)
   const { adjacent, badEdges } = graph
   if (allowRepair && badEdges) {
-    const repair = closeSeams(p, graph, span)
+    const repair = repairMesh(p, graph, span)
     if (repair) {
       const fixed = prepare(repair.copy, false)
-      if (!fixed.stats.badEdges && fixed.stats.count === count) {
+      if (fixed.stats.badEdges < badEdges && fixed.stats.count === count + (repair.repairs.splits || 0)) {
         fixed.stats.origin = fixed.stats.origin.map((x, i) => x + origin[i])
-        fixed.stats.joined = repair.joined
+        Object.assign(fixed.stats, repair.repairs)
+        fixed.stats.dims = dims
         fixed.stats.removed = removed
         return fixed
       }
@@ -257,6 +295,12 @@ export function prepare(p, allowRepair = true) {
     count,
     badEdges,
     removed,
+  }
+  if (badEdges || !stats.volume) {
+    stats.sheetNormal = sheetNormal(p, areas, normals, span)
+    stats.patch = stats.sheetNormal ? null : patchEstimate(p, graph, stats)
+    // An open surface does not enclose its signed tetrahedral volume.
+    stats.volume = 0
   }
   Object.assign(stats, printFeatures(p, adjacent, normals, areas, dims[2]))
   const geometry = new BufferGeometry()

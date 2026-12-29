@@ -124,12 +124,34 @@ test('a recessed foot can add a third piece with its own boundary', () => {
   assert.ok(lines.some((z, i) => i % 3 === 2 && Math.abs(z - plan.lower) < 0.0001))
   assert.ok(lines.every((z, i) => i % 3 !== 2 || z >= plan.lower - 0.0001))
 })
-test('do not give a mold count or draw seams on open or separate shells', () => {
+test('open and disconnected surfaces still have usable estimates and seams', () => {
   const a = positions(new BoxGeometry(10, 10, 10))
   const b = positions(new BoxGeometry(10, 10, 10).translate(30, 0, 0))
   for (const mesh of [a.slice(9), Float32Array.from([...a, ...b])]) {
     const { plan, lines } = seams(mesh)
-    assert.equal(plan.pieces, null)
-    assert.equal(lines.length, 0)
+    assert.equal(plan.pieces, 2)
+    assert.equal(plan.multiple, mesh.length > a.length)
+    assert.ok(lines.length > 0)
   }
+})
+test('a cylinder without end caps keeps both ends open and has no seams across empty space', () => {
+  const { model, plan, lines } = seams(
+    positions(new CylinderGeometry(30, 30, 70, 96, 1, true).rotateX(Math.PI / 2)),
+  )
+  assert.ok(model.stats.badEdges > 0)
+  assert.equal(plan.pieces, 2)
+  assert.ok(lines.length > 0)
+  for (let i = 0; i < lines.length; i += 6) {
+    const x = (lines[i] + lines[i + 3]) / 2,
+      y = (lines[i + 1] + lines[i + 4]) / 2
+    assert.ok(Math.abs(Math.hypot(x, y) - 30) < 0.02)
+  }
+})
+test('a tilted planar STL is treated as a single-sided impression', () => {
+  const { plan, lines } = seams(
+    Float32Array.from([0, 0, 0, 10, 0, 10, 0, 10, 10, 0, 10, 10, 10, 0, 10, 10, 10, 20]),
+  )
+  assert.ok(plan.flat)
+  assert.equal(plan.pieces, 1)
+  assert.equal(lines.length, 0)
 })

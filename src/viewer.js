@@ -80,7 +80,8 @@ export function viewer(container, axes) {
     seams
   const lineMaterial = new LineMaterial({ color: 0x076c65, linewidth: 3, depthTest: true, depthWrite: false })
   const canvas = renderer.domElement
-  const eye = new T.Vector3(0.52, -0.85, 0.31).normalize()
+  const initialEye = new T.Vector3(0.52, -0.85, 0.31).normalize()
+  const eye = initialEye.clone()
   const ctx = axes.getContext('2d')
   function drawAxes() {
     ctx.clearRect(0, 0, 180, 180)
@@ -172,6 +173,13 @@ export function viewer(container, axes) {
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.BufferAttribute(positions, 3))
     g.computeVertexNormals()
+    // Keep a sheet visible even if the regular starting view is edge-on.
+    eye.copy(initialEye)
+    if (stats.sheetNormal) {
+      const normal = new T.Vector3().fromArray(stats.sheetNormal)
+      if (normal.dot(eye) < 0) normal.negate()
+      eye.lerp(normal, 0.8).normalize()
+    }
     span = Math.max(...stats.dims)
     mesh = new T.Mesh(g, clay)
     mesh.scale.setScalar(1 / span)
